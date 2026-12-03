@@ -9,6 +9,7 @@ All notable changes to ALICE-View are documented here.
 
 ### Changed
 - 依存: alice-physics の要求の上限を `">=3.0, <6"` に広げる (lock は動かさない、build される版は変わらない) 4 と 5 の違いはこの crate が使わない型だけ
+- build: `Cargo.lock` を追跡する git の main から取る依存は lock の rev で固定される (追跡していなかった間は CI が run のたびに解決し、依存先の main が要求の外の版に進むとこの repository の変更と関係なく build が止まった)
 - CI: 公開文の検査 (`scripts/public_text.sh` / `.github/workflows/public-text.yml` / `scripts/test_public_text.py`) を ALICE-Audit の版にそろえ、検査器の pin を ALICE-Law a5824065 に上げた 枝の最初の push はその push が新しく公開する commit だけを読む
 - alice-view-web: wasm-bindgen の要求を `=0.2.130` に固定 probe/build.sh は build の前に wasm-bindgen CLI の版と解決した crate の版を比べ、違えば両方の版と `cargo install -f wasm-bindgen-cli --version <版>` を示して止まる (probe/wasm_bindgen_match.py、試験 probe/test_wasm_bindgen_match.py) 以前は release build の後に schema version の不一致で止まっていた
 - 依存: screenshot の file 名の時刻を chrono から ALICE-Ephemeris (main f3b48208、os-local feature で OS の time zone の offset) に替え、chrono を外した (cargo-deny の RUSTSEC-2026-0543 = chrono の保守終了、deny.toml の ignore は足さない) file 名は替える前と同じ `alice-view_YYYYMMDD_HHMMSS.png` (local の時刻、OS が offset を返さない時は UTC)
