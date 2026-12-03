@@ -23,25 +23,16 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 version = 2
 yanked = "deny"
+# cargo-deny 0.22 checks unmaintained advisories only for workspace crates by default: "all" keeps the
+# transitive ones checked on every version, so the ignores below stay live
+unmaintained = "all"
+unused-ignored-advisory = "deny"
 ignore = [
     # ttf-parser unmaintained (RUSTSEC-2026-0192、epaint/egui transitive、font 描画に必須)
     # 代替 skrifa (Google fontations) 移行は upstream egui/wgpu の判断待ち
     "RUSTSEC-2026-0192",
     # paste unmaintained (pyo3-macros / bytemuck 等 transitive)
     "RUSTSEC-2024-0436",
-    # bincode unmaintained (alice-sdf 経由、.asdf の wire format 互換のため据置)
-    # ⚠️ patched = [] なので **どの version に上げても消えない** 上流の ALICE-SDF が
-    # 同じ理由で既に ignore しており (deny.toml:26)、ALICE-* 50 repo 中 31 repo が同様
-    # ここに無いのは ALICE-View 側の entry 漏れだった 代替 (postcard / bitcode) への
-    # 移行は wire format が変わるので ALICE-SDF 側の判断
-    "RUSTSEC-2025-0141",
-    # rkyv 0.7 の Rc/Arc archive validation OOB (alice-db 経由、db feature 時のみ)
-    # 脆弱性は **archive された型が Rc/Arc を含む**場合に成立する alice-db の
-    # rkyv derive 型は SegmentMetadata / DataSegment / ModelType の 3 つで、field は
-    # primitive と Vec / Option<Vec> のみ = 非該当 (2026-09-29 に定義を読んで確認)
-    # ⚠️ 0.7 系は upstream 非サポートなので、恒久対応は alice-db の rkyv 0.8 移行
-    # (0.7 -> 0.8 は API 破壊、別 repo の作業) 上流 ALICE-DB も同じ理由で ignore 済
-    "RUSTSEC-2026-0235",
 ]
 
 # ---------------------------------------------------------------------------
