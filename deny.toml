@@ -23,6 +23,9 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 version = 2
 yanked = "deny"
+# cargo-deny 0.22 checks unmaintained advisories only for workspace crates by default: "all" keeps the
+# transitive ones checked on every version, so the ignores below stay live
+unmaintained = "all"
 ignore = [
     # ttf-parser unmaintained (RUSTSEC-2026-0192、epaint/egui transitive、font 描画に必須)
     # 代替 skrifa (Google fontations) 移行は upstream egui/wgpu の判断待ち
