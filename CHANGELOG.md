@@ -4,6 +4,9 @@ All notable changes to ALICE-View are documented here.
 
 ## [Unreleased]
 
+### Security
+- serde_json を 1.0.154 から 1.0.157 へ (RUSTSEC-2026-0649 / RUSTSEC-2026-0650、Cargo.lock 2 個、他の依存は動かしていない)
+
 ### Added
 - `crates/alice-view-web` (自分の workspace、依存は wasm-bindgen / js-sys / web-sys だけ): render thread の中で `OffscreenCanvas` に WebGPU で描く renderer の土台 page 側は canvas を render thread に渡し、大きさを送り、render thread が毎 frame 送る状態の鏡を往復なしで読める (`page::RenderHost`) render thread 側は device を取る (無ければ理由 `NoWebGpu`、page は WebGL2 などで描く)、`createRenderPipelineAsync` で pipeline を作る (browser が GPU の thread の外で compile し、その間も他の pipeline で描く frame が止まらない)、全画面の pass を描き、状態を送る WebGPU は `js_sys::Reflect` で呼ぶ (不安定な cfg が要らない) 確認は `probe/check.mjs` (headless Chromium、device・compile 中も render thread が描き続けること・鏡・WebGPU が無い時の理由) と `probe/size.py` (gzip -9 で 50 KB 以下、比較 0 件は失敗)、CI の `web` job で走る 実測 (arm64 の Linux、SwiftShader の WebGPU): gzip -9 で 47,748 byte headless Chromium の SwiftShader の WebGPU は device を作って数 ms で失う (page でも render thread でも) ので、そこでは size・鏡・fallback だけを測り、描画と非同期の pipeline は Mesa の software Vulkan (lavapipe) を入れて Chromium の Vulkan の flag を付けた SwiftShader (lavapipe が無いと同じ lane で device を失った、`probe/gpuinfo.mjs` が Chromium の使う WebGL renderer と WebGPU adapter を log に出し、lane は adapter を確かめて 20 回走る) と実 GPU で測る release の build は関数名を持たない (strip、size gate で 51,042 → 34,194 byte) 実 GPU (NVIDIA Ampere、Vulkan) では 10 回中 10 回、200-213 ms の compile の間 render thread の frame の間隔は最大 17 ms WebGPU が無い時は render thread が同じ canvas に WebGL2 で描く (`render thread::webgl2`、canvas に `webgpu` を求めるのは device が取れた後だけ)、adapter の要求が拒まれた時はその文を `NoWebGpu::NoAdapter` に持つ render thread を起こしてから canvas を渡す (render thread が起きなければ canvas は page に残る) 確認: `none` で fallback の色を画面から読み戻す、lane は WebGL の renderer も確かめる (`PROBE_WEBGL`)
 
