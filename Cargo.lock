@@ -178,7 +178,7 @@ source = "git+https://github.com/ext-sakamoro/ALICE-Serial?branch=main#7899261f6
 
 [[package]]
 name = "alice-view"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alice-analytics",
  "alice-db",
