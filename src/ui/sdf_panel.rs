@@ -105,14 +105,16 @@ impl SdfPanel {
             return;
         }
 
-        egui::SidePanel::left("sdf_panel")
-            .default_width(260.0)
-            .resizable(true)
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.render_content(ui, state);
+        ctx.root_ui(|root| {
+            egui::Panel::left("sdf_panel")
+                .default_size(260.0)
+                .resizable(true)
+                .show(root, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        self.render_content(ui, state);
+                    });
                 });
-            });
+        });
     }
 
     fn render_content(&mut self, ui: &mut Ui, state: &mut ViewerState) {

@@ -16,15 +16,18 @@ default-run = "alice-view"
 mimalloc = "0.1"
 
 # Graphics
-wgpu = "24"
-winit = "0.30"
+wgpu = "30"
+# winit の既定から `wayland-csd-adwaita` だけを外す: Linux の Wayland の窓の題名の描画に ab_glyph / ttf-parser
+# (RUSTSEC-2026-0192) を引く 代わりに `wayland-csd-adwaita-notitle` (窓の飾りは残り、Wayland の題名の文字だけが出なくなる)
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 pollster = "0.4"
 bytemuck = { version = "1.14", features = ["derive"] }
 
 # GUI
-egui = "0.31"
-egui-wgpu = "0.31"
-egui-winit = "0.31"
+egui = "0.38"
+egui-wgpu = "0.38"
+# egui-winit の既定から `winit/default` だけを外す (上の winit の features を使う)
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "links", "wayland", "x11"] }
 
 # Math & Procedural (SIMD optimized)
 glam = { version = "0.29", features = ["bytemuck", "serde"] }

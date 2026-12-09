@@ -626,14 +626,14 @@ impl App {
     fn egui_wants_pointer(&self) -> bool {
         self.renderer
             .as_ref()
-            .is_some_and(|r| r.egui_ctx().wants_pointer_input())
+            .is_some_and(|r| r.egui_ctx().egui_wants_pointer_input())
     }
 
     /// Check if egui wants keyboard input (e.g. text field focused)
     fn egui_wants_keyboard(&self) -> bool {
         self.renderer
             .as_ref()
-            .is_some_and(|r| r.egui_ctx().wants_keyboard_input())
+            .is_some_and(|r| r.egui_ctx().egui_wants_keyboard_input())
     }
 }
 

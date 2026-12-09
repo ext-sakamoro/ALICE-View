@@ -7,7 +7,7 @@ use egui::{Color32, RichText, Stroke};
 
 /// Render X-Ray mode overlay
 pub fn render_xray_overlay(ctx: &egui::Context, state: &ViewerState) {
-    egui::Area::new(egui::Id::new("xray_overlay"))
+    egui::Area::new(egui::Id::unique("xray_overlay"))
         .anchor(egui::Align2::LEFT_TOP, [10.0, 40.0])
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())

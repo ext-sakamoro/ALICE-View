@@ -243,8 +243,8 @@ jobs:
     # so a change whose version bump is lower than its lints need fails
     # (check-release compares the two Cargo.toml versions with the lint level
     # itself); a run that compared nothing fails too, except across a major bump,
-    # where the tool runs no checks. The version is pinned: the latest
-    # cargo-semver-checks needs rustc >= 1.93 and rust-toolchain.toml pins 1.92.0.
+    # where the tool runs no checks. The version is pinned (the same release as
+    # the other repositories); it runs on the stable toolchain installed below.
     steps:
       - uses: actions/checkout@v5
         with:
@@ -258,13 +258,12 @@ jobs:
           workspaces: ALICE-View
 
 
-      # Pinned: 0.50.0 and later need rustc >= 1.93, and rust-toolchain.toml
-      # pins 1.92.0 (0.49.0 is the last release that supports 1.92). Unpin (or
-      # move to the latest) when rust-toolchain.toml moves to 1.93 or later.
+      # Pinned to a release so a new one does not change the result unannounced;
+      # rust-toolchain.toml pins 1.98.1, which 0.50.0 supports.
       - name: Install cargo-semver-checks
         uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
-          tool: cargo-semver-checks@0.49.0
+          tool: cargo-semver-checks@0.50.0
           fallback: none
 
       - name: "Self-test: semver baseline and decision"

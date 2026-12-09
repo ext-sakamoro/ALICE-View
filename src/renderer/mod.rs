@@ -15,13 +15,13 @@ use anyhow::Result;
 use image::RgbaImage;
 use std::sync::Arc;
 use wgpu::{
-    Backends, BufferDescriptor, BufferUsages, Color, CommandEncoderDescriptor, Device,
-    DeviceDescriptor, Extent3d, Features, Instance, InstanceDescriptor, Limits, LoadOp, Maintain,
-    MapMode, Operations, Origin3d, PowerPreference, PresentMode, Queue, RenderPassColorAttachment,
-    RenderPassDescriptor, RequestAdapterOptions, StoreOp, Surface, SurfaceConfiguration,
-    SurfaceError, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
-    TextureDescriptor, TextureDimension, TextureUsages, TextureViewDescriptor,
-    COPY_BYTES_PER_ROW_ALIGNMENT,
+    Backends, BufferDescriptor, BufferUsages, Color, CommandEncoderDescriptor,
+    CurrentSurfaceTexture, Device, DeviceDescriptor, Extent3d, Features, Instance,
+    InstanceDescriptor, Limits, LoadOp, MapMode, Operations, Origin3d, PowerPreference,
+    PresentMode, Queue, RenderPassColorAttachment, RenderPassDescriptor, RequestAdapterOptions,
+    StoreOp, Surface, SurfaceConfiguration, TexelCopyBufferInfo, TexelCopyBufferLayout,
+    TexelCopyTextureInfo, TextureAspect, TextureDescriptor, TextureDimension, TextureUsages,
+    TextureViewDescriptor, COPY_BYTES_PER_ROW_ALIGNMENT,
 };
 use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 
@@ -44,6 +44,43 @@ pub struct Renderer {
     window: Arc<Window>,
 }
 
+/// Acquire the next surface texture: `Ok(None)` when there is nothing to draw this frame (the window is
+/// occluded, or acquiring timed out: skip the frame and try again on the next one); an outdated surface is
+/// reconfigured once and asked again; a lost surface or a validation error is an error.
+fn acquire(
+    surface: &Surface<'static>,
+    device: &Device,
+    config: &SurfaceConfiguration,
+) -> Result<Option<wgpu::SurfaceTexture>> {
+    let first = surface.get_current_texture();
+    let got = if matches!(first, CurrentSurfaceTexture::Outdated) {
+        surface.configure(device, config);
+        surface.get_current_texture()
+    } else {
+        first
+    };
+    match got {
+        CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => Ok(Some(t)),
+        CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => Ok(None),
+        other => Err(anyhow::anyhow!(
+            "surface texture: {}",
+            surface_state(&other)
+        )),
+    }
+}
+
+fn surface_state(t: &CurrentSurfaceTexture) -> &'static str {
+    match t {
+        CurrentSurfaceTexture::Success(_) => "success",
+        CurrentSurfaceTexture::Suboptimal(_) => "suboptimal",
+        CurrentSurfaceTexture::Timeout => "timeout",
+        CurrentSurfaceTexture::Occluded => "occluded",
+        CurrentSurfaceTexture::Outdated => "outdated",
+        CurrentSurfaceTexture::Lost => "lost",
+        CurrentSurfaceTexture::Validation => "validation error",
+    }
+}
+
 impl Renderer {
     /// Create a new renderer for the given window.
     ///
@@ -54,9 +91,9 @@ impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self> {
         let size = window.inner_size();
 
-        let instance = Instance::new(&InstanceDescriptor {
+        let instance = Instance::new(InstanceDescriptor {
             backends: Backends::all(),
-            ..Default::default()
+            ..InstanceDescriptor::new_without_display_handle()
         });
 
         let surface = instance.create_surface(window.clone())?;
@@ -66,22 +103,21 @@ impl Renderer {
                 power_preference: PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
             })
             .await
-            .ok_or_else(|| anyhow::anyhow!("Failed to find suitable GPU adapter"))?;
+            .map_err(|e| anyhow::anyhow!("Failed to find suitable GPU adapter: {e}"))?;
 
         tracing::info!("GPU: {}", adapter.get_info().name);
 
         let (device, queue) = adapter
-            .request_device(
-                &DeviceDescriptor {
-                    label: Some("ALICE-View Device"),
-                    required_features: Features::empty(),
-                    required_limits: Limits::default(),
-                    memory_hints: wgpu::MemoryHints::default(),
-                },
-                None,
-            )
+            .request_device(&DeviceDescriptor {
+                label: Some("ALICE-View Device"),
+                required_features: Features::empty(),
+                required_limits: Limits::default(),
+                memory_hints: wgpu::MemoryHints::default(),
+                ..Default::default()
+            })
             .await?;
 
         let surface_caps = surface.get_capabilities(&adapter);
@@ -107,6 +143,7 @@ impl Renderer {
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 1,
+            color_space: wgpu::SurfaceColorSpace::default(),
         };
         surface.configure(&device, &config);
 
@@ -118,7 +155,16 @@ impl Renderer {
         let viewport_id = egui_ctx.viewport_id();
         let egui_state =
             egui_winit::State::new(egui_ctx.clone(), viewport_id, &window, None, None, None);
-        let egui_renderer = egui_wgpu::Renderer::new(&device, surface_format, None, 1, false);
+        let egui_renderer = egui_wgpu::Renderer::new(
+            &device,
+            surface_format,
+            egui_wgpu::RendererOptions {
+                msaa_samples: 1,
+                depth_stencil_format: None,
+                dithering: false,
+                ..Default::default()
+            },
+        );
 
         Ok(Self {
             surface,
@@ -211,7 +257,8 @@ impl Renderer {
         });
 
         // Get current surface texture and copy
-        let output = self.surface.get_current_texture()?;
+        let output = acquire(&self.surface, &self.device, &self.config)?
+            .ok_or_else(|| anyhow::anyhow!("screenshot: the window is not visible"))?;
         let mut encoder = self
             .device
             .create_command_encoder(&CommandEncoderDescriptor {
@@ -248,10 +295,10 @@ impl Renderer {
         buffer_slice.map_async(MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        self.device.poll(Maintain::Wait);
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
         rx.recv()??;
 
-        let data = buffer_slice.get_mapped_range();
+        let data = buffer_slice.get_mapped_range()?;
 
         // Remove padding
         let mut pixels = Vec::with_capacity((width * height * bytes_per_pixel) as usize);
@@ -262,7 +309,7 @@ impl Renderer {
         }
         drop(data);
         buffer.unmap();
-        output.present();
+        self.queue.present(output);
 
         // Save to file
         let now = alice_ephemeris::time::Timestamp::from_system_time(std::time::SystemTime::now());
@@ -300,13 +347,9 @@ impl Renderer {
         decoder: &Decoder,
         ui: &mut Ui,
     ) -> Result<()> {
-        let output = match self.surface.get_current_texture() {
-            Ok(output) => output,
-            Err(SurfaceError::Outdated) => {
-                self.surface.configure(&self.device, &self.config);
-                self.surface.get_current_texture()?
-            }
-            Err(e) => return Err(e.into()),
+        let Some(output) = acquire(&self.surface, &self.device, &self.config)? else {
+            // occluded or timed out: nothing is drawn this frame
+            return Ok(());
         };
 
         let view = output
@@ -340,6 +383,7 @@ impl Renderer {
                 label: Some("Main Render Pass"),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &view,
+                    depth_slice: None,
                     resolve_target: None,
                     ops: Operations {
                         load: LoadOp::Clear(Color::BLACK),
@@ -349,6 +393,7 @@ impl Renderer {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
 
             // Render with appropriate pipeline
@@ -383,9 +428,12 @@ impl Renderer {
 
         let clipped_primitives = self.egui_ctx.tessellate(shapes, pixels_per_point);
 
-        for (id, image_delta) in &textures_delta.set {
-            self.egui_renderer
-                .update_texture(&self.device, &self.queue, *id, image_delta);
+        for (id, image_deltas) in &textures_delta.set {
+            // in the order egui recorded them for this texture
+            for image_delta in image_deltas {
+                self.egui_renderer
+                    .update_texture(&self.device, &self.queue, *id, image_delta);
+            }
         }
 
         let extra_cmds = self.egui_renderer.update_buffers(
@@ -403,6 +451,7 @@ impl Renderer {
                     label: Some("egui Render Pass"),
                     color_attachments: &[Some(RenderPassColorAttachment {
                         view: &view,
+                        depth_slice: None,
                         resolve_target: None,
                         ops: Operations {
                             load: LoadOp::Load,
@@ -412,6 +461,7 @@ impl Renderer {
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
+                    multiview_mask: None,
                 })
                 .forget_lifetime();
 
@@ -433,7 +483,7 @@ impl Renderer {
                 .into_iter()
                 .chain(std::iter::once(encoder.finish())),
         );
-        output.present();
+        self.queue.present(output);
 
         Ok(())
     }

@@ -5,6 +5,7 @@ All notable changes to ALICE-View are documented here.
 ## [Unreleased]
 
 ### Security
+- egui / egui-wgpu / egui-winit を 0.31 から 0.38 へ、wgpu を 24 から 30 へ winit の既定から `wayland-csd-adwaita` を外して `wayland-csd-adwaita-notitle` にし (Wayland の窓の題名の文字だけが出なくなる)、ttf-parser (RUSTSEC-2026-0192) が lock から無くなった deny.toml の ignore も外す gpu-allocator 0.28.0 の windows を wgpu-hal 30 と同じ 0.62.2 に揃える (dx12 backend の build のため)
 - serde / serde_core / serde_derive を 1.0.229 から 1.0.230 へ (1.0.229 が取り下げられた、Cargo.lock 2 個、他の依存は動かしていない)
 - serde_json を 1.0.154 から 1.0.157 へ (RUSTSEC-2026-0649 / RUSTSEC-2026-0650、Cargo.lock 2 個、他の依存は動かしていない)
 
@@ -12,6 +13,8 @@ All notable changes to ALICE-View are documented here.
 - `crates/alice-view-web` (自分の workspace、依存は wasm-bindgen / js-sys / web-sys だけ): render thread の中で `OffscreenCanvas` に WebGPU で描く renderer の土台 page 側は canvas を render thread に渡し、大きさを送り、render thread が毎 frame 送る状態の鏡を往復なしで読める (`page::RenderHost`) render thread 側は device を取る (無ければ理由 `NoWebGpu`、page は WebGL2 などで描く)、`createRenderPipelineAsync` で pipeline を作る (browser が GPU の thread の外で compile し、その間も他の pipeline で描く frame が止まらない)、全画面の pass を描き、状態を送る WebGPU は `js_sys::Reflect` で呼ぶ (不安定な cfg が要らない) 確認は `probe/check.mjs` (headless Chromium、device・compile 中も render thread が描き続けること・鏡・WebGPU が無い時の理由) と `probe/size.py` (gzip -9 で 50 KB 以下、比較 0 件は失敗)、CI の `web` job で走る 実測 (arm64 の Linux、SwiftShader の WebGPU): gzip -9 で 47,748 byte headless Chromium の SwiftShader の WebGPU は device を作って数 ms で失う (page でも render thread でも) ので、そこでは size・鏡・fallback だけを測り、描画と非同期の pipeline は Mesa の software Vulkan (lavapipe) を入れて Chromium の Vulkan の flag を付けた SwiftShader (lavapipe が無いと同じ lane で device を失った、`probe/gpuinfo.mjs` が Chromium の使う WebGL renderer と WebGPU adapter を log に出し、lane は adapter を確かめて 20 回走る) と実 GPU で測る release の build は関数名を持たない (strip、size gate で 51,042 → 34,194 byte) 実 GPU (NVIDIA Ampere、Vulkan) では 10 回中 10 回、200-213 ms の compile の間 render thread の frame の間隔は最大 17 ms WebGPU が無い時は render thread が同じ canvas に WebGL2 で描く (`render thread::webgl2`、canvas に `webgpu` を求めるのは device が取れた後だけ)、adapter の要求が拒まれた時はその文を `NoWebGpu::NoAdapter` に持つ render thread を起こしてから canvas を渡す (render thread が起きなければ canvas は page に残る) 確認: `none` で fallback の色を画面から読み戻す、lane は WebGL の renderer も確かめる (`PROBE_WEBGL`)
 
 ### Changed
+- rust-toolchain.toml を 1.92.0 から 1.98.1 へ (egui 0.38 が rustc 1.95 以上を要求する) ci.yml / fuzz.yml / preflight の toolchain と cargo-semver-checks (0.50.0) も合わせる
+- 窓が隠れている間 (occluded) と surface の取得が時間切れの時は、その frame を描かずに次の frame で取り直す (wgpu 30 では error でなく状態として返る) 撮影はその間 error を返す
 - 依存: alice-physics の要求の上限を `">=3.0, <6"` に広げる (lock は動かさない、build される版は変わらない) 4 と 5 の違いはこの crate が使わない型だけ
 - build: `Cargo.lock` を追跡する git の main から取る依存は lock の rev で固定される (追跡していなかった間は CI が run のたびに解決し、依存先の main が要求の外の版に進むとこの repository の変更と関係なく build が止まった)
 - CI: 公開文の検査 (`scripts/public_text.sh` / `.github/workflows/public-text.yml` / `scripts/test_public_text.py`) を ALICE-Audit の版にそろえ、検査器の pin を ALICE-Law a5824065 に上げた 枝の最初の push はその push が新しく公開する commit だけを読む

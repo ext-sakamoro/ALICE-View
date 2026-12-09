@@ -218,139 +218,147 @@ impl Ui {
         ctx.begin_pass(raw_input);
 
         // 1. Top Menu Bar
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("Open... (Ctrl+O)").clicked() {
-                        self.open_file_dialog();
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui.button("Screenshot (F12)").clicked() {
-                        state.screenshot_requested = true;
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui.button("Exit").clicked() {
-                        std::process::exit(0);
-                    }
-                });
-
-                ui.menu_button("View", |ui| {
-                    ui.label(egui::RichText::new("Panels").strong());
-
-                    // File Info Panel (F3)
-                    let has_file = self.current_file_info.is_some();
-                    let file_info_label = if has_file {
-                        "📄 File Info (F3)"
-                    } else {
-                        "📄 File Info (F3) - No file loaded"
-                    };
-                    ui.add_enabled_ui(has_file, |ui| {
-                        if ui
-                            .checkbox(&mut self.file_info_open, file_info_label)
-                            .clicked()
-                        {
-                            ui.close_menu();
+        ctx.root_ui(|root| {
+            egui::Panel::top("menu_bar").show(root, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.menu_button("File", |ui| {
+                        if ui.button("Open... (Ctrl+O)").clicked() {
+                            self.open_file_dialog();
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("Screenshot (F12)").clicked() {
+                            state.screenshot_requested = true;
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("Exit").clicked() {
+                            std::process::exit(0);
                         }
                     });
 
-                    // Stats Overlay (F2)
-                    if ui
-                        .checkbox(&mut state.show_stats, "📊 Performance Stats (F2)")
-                        .clicked()
-                    {
-                        ui.close_menu();
-                    }
+                    ui.menu_button("View", |ui| {
+                        ui.label(egui::RichText::new("Panels").strong());
 
-                    ui.separator();
-                    ui.label(egui::RichText::new("Display").strong());
+                        // File Info Panel (F3)
+                        let has_file = self.current_file_info.is_some();
+                        let file_info_label = if has_file {
+                            "📄 File Info (F3)"
+                        } else {
+                            "📄 File Info (F3) - No file loaded"
+                        };
+                        ui.add_enabled_ui(has_file, |ui| {
+                            if ui
+                                .checkbox(&mut self.file_info_open, file_info_label)
+                                .clicked()
+                            {
+                                ui.close();
+                            }
+                        });
 
-                    // X-Ray Mode (F1)
-                    if ui
-                        .checkbox(&mut state.xray_mode, "🔬 X-Ray Mode (F1)")
-                        .clicked()
-                    {
-                        ui.close_menu();
-                    }
+                        // Stats Overlay (F2)
+                        if ui
+                            .checkbox(&mut state.show_stats, "📊 Performance Stats (F2)")
+                            .clicked()
+                        {
+                            ui.close();
+                        }
 
-                    // Pause/Play (Space)
-                    if ui.checkbox(&mut state.paused, "⏸ Paused (Space)").clicked() {
-                        ui.close_menu();
-                    }
-
-                    ui.separator();
-                    ui.label(egui::RichText::new("X-Ray Type (Tab)").strong());
-
-                    // Radio buttons for X-Ray mode selection
-                    ui.radio_value(
-                        &mut state.xray_type,
-                        XRayType::MotionVectors,
-                        "🌊 Motion Vectors",
-                    );
-                    ui.radio_value(&mut state.xray_type, XRayType::FftHeatmap, "🔥 FFT Heatmap");
-                    ui.radio_value(
-                        &mut state.xray_type,
-                        XRayType::EquationOverlay,
-                        "📐 Equation Overlay",
-                    );
-                    ui.radio_value(&mut state.xray_type, XRayType::Wireframe, "🕸️ Wireframe");
-
-                    ui.separator();
-                    ui.label(egui::RichText::new("Shortcuts").small().weak());
-                    ui.label(egui::RichText::new("  F3: File Info").small().weak());
-                    ui.label(egui::RichText::new("  F11: Fullscreen").small().weak());
-                    ui.label(egui::RichText::new("  Scroll: Zoom").small().weak());
-                });
-
-                ui.menu_button("Help", |ui| {
-                    if ui.button("ℹ️ About").clicked() {
-                        self.about_open = true;
-                        ui.close_menu();
-                    }
-                });
-
-                // Status indicators (inline after menus)
-                ui.separator();
-
-                // Show mode-specific info
-                match state.render_mode {
-                    RenderMode::Procedural2D => {
-                        ui.label(format!("Zoom: {:.2}x", state.zoom));
-                    }
-                    RenderMode::Sdf3D => {
-                        ui.label(
-                            egui::RichText::new("3D").color(egui::Color32::from_rgb(100, 200, 255)),
-                        );
                         ui.separator();
-                        ui.label(format!("Steps: {}", state.sdf_max_steps));
-                    }
-                }
+                        ui.label(egui::RichText::new("Display").strong());
 
-                ui.separator();
-                if state.paused {
-                    ui.label(egui::RichText::new("⏸ PAUSED").color(egui::Color32::YELLOW));
-                } else {
-                    ui.label(egui::RichText::new("▶ PLAYING").color(egui::Color32::GREEN));
-                }
-                if state.xray_mode {
+                        // X-Ray Mode (F1)
+                        if ui
+                            .checkbox(&mut state.xray_mode, "🔬 X-Ray Mode (F1)")
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+
+                        // Pause/Play (Space)
+                        if ui.checkbox(&mut state.paused, "⏸ Paused (Space)").clicked() {
+                            ui.close();
+                        }
+
+                        ui.separator();
+                        ui.label(egui::RichText::new("X-Ray Type (Tab)").strong());
+
+                        // Radio buttons for X-Ray mode selection
+                        ui.radio_value(
+                            &mut state.xray_type,
+                            XRayType::MotionVectors,
+                            "🌊 Motion Vectors",
+                        );
+                        ui.radio_value(
+                            &mut state.xray_type,
+                            XRayType::FftHeatmap,
+                            "🔥 FFT Heatmap",
+                        );
+                        ui.radio_value(
+                            &mut state.xray_type,
+                            XRayType::EquationOverlay,
+                            "📐 Equation Overlay",
+                        );
+                        ui.radio_value(&mut state.xray_type, XRayType::Wireframe, "🕸️ Wireframe");
+
+                        ui.separator();
+                        ui.label(egui::RichText::new("Shortcuts").small().weak());
+                        ui.label(egui::RichText::new("  F3: File Info").small().weak());
+                        ui.label(egui::RichText::new("  F11: Fullscreen").small().weak());
+                        ui.label(egui::RichText::new("  Scroll: Zoom").small().weak());
+                    });
+
+                    ui.menu_button("Help", |ui| {
+                        if ui.button("ℹ️ About").clicked() {
+                            self.about_open = true;
+                            ui.close();
+                        }
+                    });
+
+                    // Status indicators (inline after menus)
                     ui.separator();
-                    ui.label(
-                        egui::RichText::new("🔬 X-RAY").color(egui::Color32::from_rgb(0, 255, 255)),
-                    );
-                }
-                if state.show_stats {
+
+                    // Show mode-specific info
+                    match state.render_mode {
+                        RenderMode::Procedural2D => {
+                            ui.label(format!("Zoom: {:.2}x", state.zoom));
+                        }
+                        RenderMode::Sdf3D => {
+                            ui.label(
+                                egui::RichText::new("3D")
+                                    .color(egui::Color32::from_rgb(100, 200, 255)),
+                            );
+                            ui.separator();
+                            ui.label(format!("Steps: {}", state.sdf_max_steps));
+                        }
+                    }
+
                     ui.separator();
-                    ui.label(egui::RichText::new("📊 STATS").color(egui::Color32::LIGHT_BLUE));
-                }
-                // Show equation in status bar if file loaded
-                if let Some(ref info) = self.current_file_info {
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(format!("📐 {}", info.equation))
-                            .color(egui::Color32::from_rgb(255, 200, 100)),
-                    );
-                }
+                    if state.paused {
+                        ui.label(egui::RichText::new("⏸ PAUSED").color(egui::Color32::YELLOW));
+                    } else {
+                        ui.label(egui::RichText::new("▶ PLAYING").color(egui::Color32::GREEN));
+                    }
+                    if state.xray_mode {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new("🔬 X-RAY")
+                                .color(egui::Color32::from_rgb(0, 255, 255)),
+                        );
+                    }
+                    if state.show_stats {
+                        ui.separator();
+                        ui.label(egui::RichText::new("📊 STATS").color(egui::Color32::LIGHT_BLUE));
+                    }
+                    // Show equation in status bar if file loaded
+                    if let Some(ref info) = self.current_file_info {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new(format!("📐 {}", info.equation))
+                                .color(egui::Color32::from_rgb(255, 200, 100)),
+                        );
+                    }
+                });
             });
         });
 
@@ -370,14 +378,16 @@ impl Ui {
         // 4. File Info Panel (right side)
         if self.file_info_open {
             if let Some(ref info) = self.current_file_info {
-                egui::SidePanel::right("file_info_panel")
-                    .default_width(280.0)
-                    .resizable(true)
-                    .show(ctx, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            info.render(ui);
+                ctx.root_ui(|root| {
+                    egui::Panel::right("file_info_panel")
+                        .default_size(280.0)
+                        .resizable(true)
+                        .show(root, |ui| {
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                info.render(ui);
+                            });
                         });
-                    });
+                });
             }
         }
 
@@ -419,9 +429,11 @@ impl Ui {
                     (m.as_str(), egui::Color32::YELLOW)
                 }
             };
-            egui::TopBottomPanel::bottom("export_status").show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(msg).color(color));
+            ctx.root_ui(|root| {
+                egui::Panel::bottom("export_status").show(root, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(msg).color(color));
+                    });
                 });
             });
         }

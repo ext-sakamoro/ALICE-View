@@ -60,7 +60,7 @@ impl Default for ViewportState {
 
 /// Render viewport info overlay
 pub fn render_viewport_info(ctx: &egui::Context, state: &ViewerState) {
-    egui::Area::new(egui::Id::new("viewport_info"))
+    egui::Area::new(egui::Id::unique("viewport_info"))
         .anchor(egui::Align2::LEFT_BOTTOM, [10.0, -10.0])
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())

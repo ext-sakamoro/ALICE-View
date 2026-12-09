@@ -84,7 +84,7 @@ pub fn render_stats_overlay(
     state: &ViewerState,
     collector: &mut StatsCollector,
 ) {
-    egui::Area::new(egui::Id::new("stats_overlay"))
+    egui::Area::new(egui::Id::unique("stats_overlay"))
         .anchor(egui::Align2::RIGHT_TOP, [-10.0, 40.0])
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
