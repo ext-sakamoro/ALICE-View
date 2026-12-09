@@ -41,13 +41,23 @@ struct Uniforms {
     _pad1: u32,           // offset 44 (padding to 48 bytes, 16-byte boundary)
 }
 
+/// The procedural shader with the ALICE-SDF noise hash law it calls (`alice_hash3`) prepended: one definition
+/// shared with the SDF crate's CPU and shader noise, not a copy
+fn procedural_source() -> String {
+    format!(
+        "{}\n{}",
+        alice_sdf::modifiers::HASH_NOISE_WGSL,
+        include_str!("../shaders/procedural.wgsl")
+    )
+}
+
 impl ProceduralPipeline {
     #[must_use]
     pub fn new(device: &Device, format: TextureFormat) -> Self {
         // Shader module
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("Procedural Shader"),
-            source: ShaderSource::Wgsl(include_str!("../shaders/procedural.wgsl").into()),
+            source: ShaderSource::Wgsl(procedural_source().into()),
         });
 
         // Bind group layout

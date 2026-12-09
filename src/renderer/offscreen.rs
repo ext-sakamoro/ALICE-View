@@ -5,6 +5,7 @@
 use super::pipeline::{ProceduralPipeline, SdfPipeline};
 use crate::app::{RenderMode, ViewerState};
 use crate::decoder::Decoder;
+use crate::ui::Ui;
 use anyhow::{Context, Result};
 use image::RgbaImage;
 use wgpu::{
@@ -21,10 +22,12 @@ use wgpu::{
 pub const OFFSCREEN_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 /// What to draw: the render mode, the viewer state its uniforms come from, the SDF scene, the size in pixels
-/// and the time the shaders see
+/// and the time the shaders see; with `ui`, the viewer's egui interface is drawn over the scene the way the
+/// window draws it (one egui pass with a fixed input: the frame's size, 1 pixel per point, time 0, no events)
 pub struct OffscreenFrame<'a> {
     pub mode: RenderMode,
-    pub state: &'a ViewerState,
+    pub state: &'a mut ViewerState,
+    pub ui: Option<&'a mut Ui>,
     pub scene_id: u32,
     pub width: u32,
     pub height: u32,
@@ -37,7 +40,7 @@ pub struct OffscreenFrame<'a> {
 ///
 /// Returns an error when the size is zero, when no GPU adapter (hardware or software) is available, or when
 /// the device cannot be created or the read-back fails.
-pub fn render_offscreen(frame: &OffscreenFrame<'_>) -> Result<RgbaImage> {
+pub fn render_offscreen(frame: OffscreenFrame<'_>) -> Result<RgbaImage> {
     let (width, height) = (frame.width, frame.height);
     anyhow::ensure!(
         width > 0 && height > 0,
@@ -130,6 +133,39 @@ pub fn render_offscreen(frame: &OffscreenFrame<'_>) -> Result<RgbaImage> {
             RenderMode::Sdf3D => sdf.render(&mut pass),
         }
     }
+    let mut extra_cmds = Vec::new();
+    if let Some(ui) = frame.ui {
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(resolution[0], resolution[1]),
+            )),
+            time: Some(0.0),
+            ..Default::default()
+        };
+        let output = ui.render(&ctx, frame.state, raw_input);
+        let mut renderer = super::egui_renderer(&device, OFFSCREEN_FORMAT);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [width, height],
+            pixels_per_point: 1.0,
+        };
+        extra_cmds = super::paint_egui(
+            &mut renderer,
+            &device,
+            &queue,
+            &mut encoder,
+            &view,
+            &ctx,
+            super::EguiFrame {
+                textures_delta: output.textures_delta,
+                shapes: output.shapes,
+                pixels_per_point: output.pixels_per_point,
+                screen: &screen,
+            },
+        );
+    }
+
     encoder.copy_texture_to_buffer(
         TexelCopyTextureInfo {
             texture: &texture,
@@ -151,7 +187,11 @@ pub fn render_offscreen(frame: &OffscreenFrame<'_>) -> Result<RgbaImage> {
             depth_or_array_layers: 1,
         },
     );
-    queue.submit(std::iter::once(encoder.finish()));
+    queue.submit(
+        extra_cmds
+            .into_iter()
+            .chain(std::iter::once(encoder.finish())),
+    );
 
     let slice = buffer.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -181,6 +221,9 @@ mod tests {
 
     const W: u32 = 160;
     const H: u32 = 96;
+    /// the interface needs room for its panels
+    const UI_W: u32 = 800;
+    const UI_H: u32 = 500;
     /// a channel may differ by this much (8-bit) between backends
     const CHANNEL_TOLERANCE: u8 = 6;
     /// at most this share of pixels may exceed the channel tolerance
@@ -216,14 +259,16 @@ mod tests {
         (over, worst)
     }
 
-    fn check(name: &str, mode: RenderMode) {
-        let state = ViewerState::new(mode, false);
-        let img = render_offscreen(&OffscreenFrame {
+    fn check(name: &str, mode: RenderMode, with_ui: bool, (w, h): (u32, u32)) {
+        let mut state = ViewerState::new(mode, false);
+        let mut ui = Ui::new();
+        let img = render_offscreen(OffscreenFrame {
             mode,
-            state: &state,
+            state: &mut state,
+            ui: with_ui.then_some(&mut ui),
             scene_id: 0,
-            width: W,
-            height: H,
+            width: w,
+            height: h,
             time: 1.25,
         })
         .expect("offscreen frame");
@@ -245,8 +290,8 @@ mod tests {
             .to_rgba8();
         let (over, worst) = diff(&img, &golden);
         #[allow(clippy::cast_precision_loss)]
-        let share = over as f64 / f64::from(W * H);
-        eprintln!("{name}: {over} of {} pixels over {CHANNEL_TOLERANCE} (largest channel difference {worst})", W * H);
+        let share = over as f64 / f64::from(w * h);
+        eprintln!("{name}: {over} of {} pixels over {CHANNEL_TOLERANCE} (largest channel difference {worst})", w * h);
         assert!(
             share <= PIXEL_SHARE,
             "{name}: {over} pixels ({:.2}%) differ by more than {CHANNEL_TOLERANCE}",
@@ -256,20 +301,29 @@ mod tests {
 
     #[test]
     fn offscreen_procedural_matches_golden() {
-        check("procedural_2d", RenderMode::Procedural2D);
+        check("procedural_2d", RenderMode::Procedural2D, false, (W, H));
     }
 
     #[test]
     fn offscreen_sdf_matches_golden() {
-        check("sdf_3d", RenderMode::Sdf3D);
+        check("sdf_3d", RenderMode::Sdf3D, false, (W, H));
+    }
+
+    /// The viewer's egui interface (menu bar, panels, their text and widgets) drawn over the 3D scene by the
+    /// same egui pass the window uses: covers the egui / egui-wgpu code (panels, texture updates, renderer
+    /// options), which the scene goldens do not
+    #[test]
+    fn offscreen_ui_overlay_matches_golden() {
+        check("ui_overlay", RenderMode::Sdf3D, true, (UI_W, UI_H));
     }
 
     #[test]
     fn offscreen_rejects_zero_size() {
-        let state = ViewerState::new(RenderMode::Procedural2D, false);
-        let e = render_offscreen(&OffscreenFrame {
+        let mut state = ViewerState::new(RenderMode::Procedural2D, false);
+        let e = render_offscreen(OffscreenFrame {
             mode: RenderMode::Procedural2D,
-            state: &state,
+            state: &mut state,
+            ui: None,
             scene_id: 0,
             width: 0,
             height: 4,
