@@ -4,6 +4,8 @@ All notable changes to ALICE-View are documented here.
 
 ## [Unreleased]
 
+版は 0.4.0 (公開 API の破壊的変更: `Renderer::render` が `Result<FrameOutcome>` を返す、`render_offscreen` / `OffscreenFrame` を足した)
+
 ### Security
 - egui / egui-wgpu / egui-winit を 0.31 から 0.38 へ、wgpu を 24 から 30 へ winit の既定から `wayland-csd-adwaita` を外して `wayland-csd-adwaita-notitle` にし (Wayland の窓の題名の文字だけが出なくなる)、ttf-parser (RUSTSEC-2026-0192) が lock から無くなった deny.toml の ignore も外す gpu-allocator 0.28.0 の windows を wgpu-hal 30 と同じ 0.62.2 に揃える (dx12 backend の build のため)
 - serde / serde_core / serde_derive を 1.0.229 から 1.0.230 へ (1.0.229 が取り下げられた、Cargo.lock 2 個、他の依存は動かしていない)
@@ -48,6 +50,7 @@ All notable changes to ALICE-View are documented here.
 - egui 0.38 で既定から外れた `default_fonts` と `monochrome_emoji_fonts` を明示して入れる (無いと画面の文字と ▶ などの記号がすべて空の四角になる)
 - egui の texture の変更を取り出してから捨てる (egui 0.38 は debug build で、取り出していない `TexturesDelta` の破棄を assert で止める)
 - 2D の procedural の noise の hash を ALICE-SDF の PCG の法則 (`alice_sdf::modifiers::HASH_NOISE_WGSL`) に替える 以前の `fract(sin(·) · 43758.5453)` は GPU ごとの `sin` の精度で値が変わり、GPU によって違う模様を描いていた (模様の配置は変わる)
+- Voronoi の cell の色を、勝った cell の格子の番号から channel ごとに別の seed で PCG の法則に通して決める 以前は格子点でない `n + min_point * 100` を hash しており、bit の並びで hash する法則では backend の FMA の有無で色が入れ替わりうる
 - どこからも読まれていなかった `src/shaders/xray.wgsl` (旧い `sin` の hash を持つ) を消した X-Ray の表示は `src/ui/xray.rs` が egui で描く
 - CI: semver-checks の基準 (変更の前の commit) が git の branch 依存を持つ時、相手の branch が基準の要求を越えて進むと基準が解決できず検査が比較に届かなかった (alice-db "0.6" に対し main が 0.7.2) 基準の git 依存は変更の要求 (`./Cargo.toml`) が違う時その要求で build する (両側で同じ依存、比べるのはこの crate の API) `.github/semver_gate.py relax`、試験 `test_a_git_dep_gets_the_requirement_the_change_has` (合わせる処理を外すと red)
 - `semver-checks` の基準が、自分の `Cargo.toml` の要求を満たさない sibling に当たって解決できなかった (基準の `alice-db = "0.4"` に対し sibling は 0.5.0 で、比較の前に `failed to select a version` で止まる) 基準の checkout にだけ、sibling が要求を満たさなくなった path 依存の `path` を外し、その要求を registry から解決する (`.github/semver_gate.py relax`) registry に無い版なら解決で失敗し、比較 0 件として fail のままである 試験 `Relax` を `.github/test_semver_gate.py` に足した

@@ -226,8 +226,11 @@ mod tests {
     const UI_H: u32 = 500;
     /// a channel may differ by this much (8-bit) between backends
     const CHANNEL_TOLERANCE: u8 = 6;
-    /// at most this share of pixels may exceed the channel tolerance
+    /// at most this share of pixels may exceed the channel tolerance (scene goldens)
     const PIXEL_SHARE: f64 = 0.01;
+    /// the interface golden's cap: egui rasterises on the CPU and only anti-aliasing differs between backends,
+    /// so a tight cap holds; with 1% the labels drawn as empty boxes (1.87% of the frame) came close to passing
+    const UI_PIXEL_SHARE: f64 = 0.001;
 
     fn golden_path(name: &str) -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -259,7 +262,7 @@ mod tests {
         (over, worst)
     }
 
-    fn check(name: &str, mode: RenderMode, with_ui: bool, (w, h): (u32, u32)) {
+    fn check(name: &str, mode: RenderMode, with_ui: bool, (w, h): (u32, u32), cap: f64) {
         let mut state = ViewerState::new(mode, false);
         let mut ui = Ui::new();
         let img = render_offscreen(OffscreenFrame {
@@ -293,20 +296,27 @@ mod tests {
         let share = over as f64 / f64::from(w * h);
         eprintln!("{name}: {over} of {} pixels over {CHANNEL_TOLERANCE} (largest channel difference {worst})", w * h);
         assert!(
-            share <= PIXEL_SHARE,
-            "{name}: {over} pixels ({:.2}%) differ by more than {CHANNEL_TOLERANCE}",
-            share * 100.0
+            share <= cap,
+            "{name}: {over} pixels ({:.3}%) differ by more than {CHANNEL_TOLERANCE}, cap {:.3}%",
+            share * 100.0,
+            cap * 100.0
         );
     }
 
     #[test]
     fn offscreen_procedural_matches_golden() {
-        check("procedural_2d", RenderMode::Procedural2D, false, (W, H));
+        check(
+            "procedural_2d",
+            RenderMode::Procedural2D,
+            false,
+            (W, H),
+            PIXEL_SHARE,
+        );
     }
 
     #[test]
     fn offscreen_sdf_matches_golden() {
-        check("sdf_3d", RenderMode::Sdf3D, false, (W, H));
+        check("sdf_3d", RenderMode::Sdf3D, false, (W, H), PIXEL_SHARE);
     }
 
     /// The viewer's egui interface (menu bar, panels, their text and widgets) drawn over the 3D scene by the
@@ -314,7 +324,13 @@ mod tests {
     /// options), which the scene goldens do not
     #[test]
     fn offscreen_ui_overlay_matches_golden() {
-        check("ui_overlay", RenderMode::Sdf3D, true, (UI_W, UI_H));
+        check(
+            "ui_overlay",
+            RenderMode::Sdf3D,
+            true,
+            (UI_W, UI_H),
+            UI_PIXEL_SHARE,
+        );
     }
 
     #[test]

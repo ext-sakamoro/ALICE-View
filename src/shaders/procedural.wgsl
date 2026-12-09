@@ -212,7 +212,7 @@ fn generate_voronoi(uv: vec2<f32>) -> vec3<f32> {
     let f = fract(p);
 
     var min_dist = 10.0;
-    var min_point = vec2<f32>(0.0);
+    var min_cell = vec2<f32>(0.0);
 
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
@@ -227,16 +227,18 @@ fn generate_voronoi(uv: vec2<f32>) -> vec3<f32> {
 
             if (dist < min_dist) {
                 min_dist = dist;
-                min_point = point;
+                min_cell = neighbor;
             }
         }
     }
 
-    // Color based on cell
+    // Color from the winning cell's lattice id (integer-valued, so the bit-pattern hash sees the same input on
+    // every backend), one seed per channel
+    let cell = vec3<f32>(n + min_cell, 0.0);
     let cell_color = vec3<f32>(
-        hash2(n + min_point * 100.0),
-        hash2(n + min_point * 100.0 + vec2<f32>(17.0, 31.0)),
-        hash2(n + min_point * 100.0 + vec2<f32>(73.0, 89.0))
+        alice_hash3(cell, 1u),
+        alice_hash3(cell, 2u),
+        alice_hash3(cell, 3u)
     );
 
     // Add edge highlight
