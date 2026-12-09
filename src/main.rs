@@ -69,6 +69,7 @@ fn print_usage() {
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --last         Reopen last opened file");
+    eprintln!("  --offscreen <PNG>  Draw one frame of the 3D scene without a window and save it (uses --width / --height)");
     eprintln!("  --width <N>    Window width (default: 1280)");
     eprintln!("  --height <N>   Window height (default: 720)");
     eprintln!("  --stats        Show performance stats on startup");
@@ -103,6 +104,7 @@ fn main() -> Result<()> {
     let mut height: u32 = 720;
     let mut show_stats = false;
     let mut use_last = false;
+    let mut offscreen: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -117,6 +119,14 @@ fn main() -> Result<()> {
             }
             "--last" => use_last = true,
             "--stats" => show_stats = true,
+            "--offscreen" => {
+                i += 1;
+                offscreen = args.get(i).cloned();
+                if offscreen.is_none() {
+                    eprintln!("--offscreen needs an output path (.png)");
+                    std::process::exit(1);
+                }
+            }
             "--width" => {
                 i += 1;
                 if let Some(val) = args.get(i) {
@@ -147,6 +157,22 @@ fn main() -> Result<()> {
         if let Some(ref p) = file_path {
             tracing::info!("Reopening last file: {}", p);
         }
+    }
+
+    // --offscreen <png>: draw one frame of the default 3D scene without a window and save it
+    if let Some(out) = offscreen {
+        let state = app::ViewerState::new(app::RenderMode::Sdf3D, false);
+        let img = renderer::render_offscreen(&renderer::OffscreenFrame {
+            mode: app::RenderMode::Sdf3D,
+            state: &state,
+            scene_id: 0,
+            width,
+            height,
+            time: 0.0,
+        })?;
+        img.save(&out)?;
+        tracing::info!("offscreen frame saved: {} ({}x{})", out, width, height);
+        return Ok(());
     }
 
     tracing::info!("ALICE-View v{}", env!("CARGO_PKG_VERSION"));

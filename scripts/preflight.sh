@@ -6,7 +6,7 @@
 # Run `--quick` before every push.
 #
 # usage: scripts/preflight.sh [--quick]   (--quick skips the test / bench suites)
-# generator rev cf857ac0bd4f9219cdaa5d89a4ec6a1cbf34ba05
+# generator rev 9027f284f8a48e36922817884f582c05fb2a6321
 set -euo pipefail
 [ -z "${ALICE_PREFLIGHT_RUNNING:-}" ] || { echo "preflight: already running in this process tree (pid ${ALICE_PREFLIGHT_RUNNING}): a step runs this file again" >&2; exit 1; }
 export ALICE_PREFLIGHT_RUNNING=$$
@@ -647,6 +647,21 @@ heavy_slot_tree_mib() {
   heavy_slot_tree_in "$1" "${2:-}" | awk '{ s += $2 } END { printf "%d", s / 1024 }'
 }
 # whether $1 runs (a zombie has ended: a watcher started by the process it watches outlives it until reaped)
+# the cap kill names the process it charges (12-09: a run died at the 8 GiB cap with only
+# `exceeded by 8148 .../Python`, and no line said which test suite that python was): one line with the
+# largest process's own MiB and its whole command line, read before the kill (after it the process is gone), and the
+# short name where ps cannot give the command line
+# (a long one keeps its first and last 200 characters: a runner's suite name is often its last argument)
+heavy_slot_cmdline() {
+  ps -ww -o command= -p "$1" 2>/dev/null |
+    awk 'NR == 1 { if (length($0) > 400) print substr($0, 1, 200) " ... " substr($0, length($0) - 199); else print }'
+}
+heavy_slot_name_top() {
+  local top=$1 cmd
+  cmd=$(heavy_slot_cmdline "${top%% *}") || cmd=""
+  [ -n "$cmd" ] || cmd=$(printf '%s\n' "$top" | cut -d" " -f3-)
+  echo "[heavy-slot] the largest process: pid ${top%% *}, $(printf '%s\n' "$top" | awk '{ printf "%d", $2 / 1024 }') MiB: $cmd" >&2
+}
 heavy_slot_alive() {
   local st
   st=$(ps -o stat= -p "$1" 2>/dev/null) || return 1
@@ -683,10 +698,12 @@ heavy_slot_watch() {
       if [ "$sum" -gt "$peak" ]; then peak=$sum; heavy_slot_note_peak "$peak"; fi
       if [ "$sum" -gt "$cap" ]; then
         top=$(printf '%s\n' "$tree" | sort -k2,2nr | head -1)
+        named=$(heavy_slot_name_top "$top" 2>&1)
         heavy_slot_record_kill "$tree" rss-cap
         # shellcheck disable=SC2046 # one pid per word
         kill -9 $(printf '%s\n' "$tree" | cut -d" " -f1) 2>/dev/null || true
         echo "[heavy-slot] RSS cap $(awk -v c="$cap" 'BEGIN { printf "%g", c / 1024 }')GiB exceeded by ${top%% *} $(printf '%s\n' "$top" | cut -d" " -f3-) (tree $sum MiB, physical footprint)" >&2
+        echo "$named" >&2
         return 137
       fi
       # every held slot's tree (by its holder), the total, the holder of the largest, and the largest of the
@@ -711,10 +728,12 @@ heavy_slot_watch() {
         fi
         if [ -n "$victim" ]; then
           top=$(printf '%s\n' "$victim" | sort -k2,2nr | head -1)
+          named=$(heavy_slot_name_top "$top" 2>&1)
           heavy_slot_record_kill "$victim" rss-total-cap
           # shellcheck disable=SC2046 # one pid per word
           kill -9 $(printf '%s\n' "$victim" | cut -d" " -f1) 2>/dev/null || true
           echo "[heavy-slot] RSS total cap $(awk -v c="$total_cap" 'BEGIN { printf "%g", c / 1024 }')GiB exceeded ($total MiB in $slots slots), killed the largest tree ${top%% *} $(printf '%s\n' "$top" | cut -d" " -f3-) ($largest_sum MiB)" >&2
+          echo "$named" >&2
           [ "$largest" = "${ALICE_HEAVY_SLOT_HELD:-}" ] && return 137
         fi
       fi
@@ -802,6 +821,7 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "missing tool: $1 ($2)" >&2; 
 has_toolchain() { grep -q "^$1" <<<"$(rustup toolchain list)"; }
 
 # Steps CI runs that this file cannot reproduce locally (they can only fail remotely):
+#   - ci.yml:test:Software Vulkan for the offscreen frames (Linux) (no cargo / grep)
 #   - ci.yml:web:Install wasm-bindgen-cli (needs network / runner-only)
 #   - ci.yml:web:Stall rule (unit tests) (no cargo / grep)
 #   - ci.yml:web: uses actions/setup-node@v5 (an action this file cannot run)
@@ -1027,6 +1047,7 @@ leg_not_run() {
     *) not_run "$1 [runs-on=$2] (an OS leg this host does not run)" ;;
   esac
 }
+not_run 'ci.yml:test:Software Vulkan for the offscreen frames (Linux) (no cargo / grep)'
 not_run 'ci.yml:web:Stall rule (unit tests) (no cargo / grep)'
 not_run 'ci.yml:web: uses actions/setup-node@v5 (an action this file cannot run)'
 not_run 'ci.yml:web:Browser checks (SwiftShader WebGPU, then none) (no cargo / grep)'
@@ -1040,6 +1061,6 @@ not_run 'fuzz.yml:fuzz:Run fuzz target (time-boxed) [target=fuzz_alice_metadata]
 not_run 'public-text.yml:public-text: uses actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 (an action this file cannot run)'
 not_run 'public-text.yml:public-text:Public text (tree at HEAD, then the pushed commits) (reads BEFORE, PR_BASE, a value only the runner has)'
 leg_not_run ci.yml:test macos-latest
-leg_not_run ci.yml:test ubuntu-latest
+leg_not_run ci.yml:test ubuntu-24.04
 
 echo; echo "preflight OK"

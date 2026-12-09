@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-24.04]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -30,6 +30,15 @@ jobs:
         with:
           workspaces: ALICE-View
 
+
+      # the offscreen golden frames (src/renderer/offscreen.rs) draw on a GPU adapter; the Linux runner has
+      # none, so it gets Mesa's software Vulkan (lavapipe). No adapter fails the test, it does not skip
+      # (ubuntu-24.04 in the matrix: on 26.04 lavapipe crashes)
+      - name: Software Vulkan for the offscreen frames (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers
 
       - name: Build (default)
         working-directory: ALICE-View

@@ -1,7 +1,7 @@
 //! Main application state and event handling (winit 0.30)
 
 use crate::decoder::Decoder;
-use crate::renderer::Renderer;
+use crate::renderer::{FrameOutcome, Renderer};
 use crate::ui::Ui;
 use glam::Vec3;
 use std::sync::Arc;
@@ -165,6 +165,8 @@ pub struct App {
     last_mouse_pos: Option<PhysicalPosition<f64>>,
     // Configuration (for library usage)
     config: ViewerConfig,
+    // when to ask for the next redraw (stops while the window is occluded)
+    redraw_gate: RedrawGate,
 }
 
 /// Viewer state
@@ -414,6 +416,7 @@ impl App {
             initial_file,
             mouse_pressed: false,
             last_mouse_pos: None,
+            redraw_gate: RedrawGate::default(),
             config: ViewerConfig::default(),
         }
     }
@@ -447,6 +450,7 @@ impl App {
             initial_file: config.initial_file.clone(),
             mouse_pressed: false,
             last_mouse_pos: None,
+            redraw_gate: RedrawGate::default(),
             config,
         }
     }
@@ -637,6 +641,40 @@ impl App {
     }
 }
 
+/// When to ask the window for the next redraw. wgpu answers an occluded window (hidden, minimised, behind a
+/// locked screen) at once, so asking again after every Occluded frame would spin a core without drawing;
+/// instead the gate stops asking until an event says the window may be visible again
+#[derive(Debug, Default)]
+struct RedrawGate {
+    occluded: bool,
+}
+
+impl RedrawGate {
+    /// After one redraw request: whether to ask for the next one (`outcome` is `None` when render failed;
+    /// a failure or a timeout asks again on the next frame, as before)
+    fn after_render(&mut self, paused: bool, outcome: Option<FrameOutcome>) -> bool {
+        let occluded = outcome == Some(FrameOutcome::Occluded);
+        if occluded && !self.occluded {
+            tracing::info!("window occluded: redraws stop until it is shown again");
+        }
+        self.occluded = occluded;
+        !paused && !occluded
+    }
+
+    /// On a window event: whether to ask for a redraw because an occluded window may be visible again
+    fn on_event(&mut self, event: &WindowEvent) -> bool {
+        let resumes = matches!(
+            event,
+            WindowEvent::Occluded(false) | WindowEvent::Focused(true) | WindowEvent::Resized(_)
+        );
+        if self.occluded && resumes {
+            self.occluded = false;
+            return true;
+        }
+        false
+    }
+}
+
 impl ApplicationHandler<()> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.init(event_loop);
@@ -651,6 +689,14 @@ impl ApplicationHandler<()> for App {
         _window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
+        // An occluded window stops asking for redraws (render reports Occluded at once, so asking again would
+        // spin a core); these events say it may be visible again, so draw once and let render decide
+        if self.redraw_gate.on_event(&event) {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
+
         // Forward window events to egui for input processing
         if let Some(renderer) = &mut self.renderer {
             let response = renderer.on_window_event(&event);
@@ -762,9 +808,14 @@ impl ApplicationHandler<()> for App {
                         renderer.rebuild_sdf_pipeline_with_wgsl(&wgsl);
                     }
 
-                    if let Err(e) = renderer.render(&mut self.state, &self.decoder, &mut self.ui) {
-                        tracing::error!("Render error: {}", e);
-                    }
+                    let outcome =
+                        match renderer.render(&mut self.state, &self.decoder, &mut self.ui) {
+                            Ok(outcome) => Some(outcome),
+                            Err(e) => {
+                                tracing::error!("Render error: {}", e);
+                                None
+                            }
+                        };
 
                     // Handle screenshot after render
                     if self.state.screenshot_requested {
@@ -774,7 +825,7 @@ impl ApplicationHandler<()> for App {
                         }
                     }
 
-                    if !self.state.paused {
+                    if self.redraw_gate.after_render(self.state.paused, outcome) {
                         if let Some(window) = &self.window {
                             window.request_redraw();
                         }
@@ -792,6 +843,58 @@ impl ApplicationHandler<()> for App {
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    /// Drives the gate the way the event loop does (one render per granted redraw) and counts the redraws it
+    /// asks for. While the window stays occluded it must ask for none: before the gate, every Occluded frame
+    /// asked again at once and the loop ran ~50k empty renders a second
+    #[test]
+    fn redraw_gate_asks_for_no_redraw_while_occluded() {
+        let mut gate = RedrawGate::default();
+        // visible: every drawn frame asks for the next
+        let drawn = (0..10)
+            .filter(|_| gate.after_render(false, Some(FrameOutcome::Drawn)))
+            .count();
+        assert_eq!(drawn, 10);
+        // hidden: the first Occluded frame stops the loop; feed 1000 more renders as a busy loop would and
+        // count the redraws asked for
+        let hidden = (0..1000)
+            .filter(|_| gate.after_render(false, Some(FrameOutcome::Occluded)))
+            .count();
+        assert_eq!(
+            hidden, 0,
+            "no redraw may be asked for while the window is occluded"
+        );
+        // events that do not say the window is visible again do not restart it
+        assert!(!gate.on_event(&WindowEvent::Occluded(true)));
+        assert!(!gate.on_event(&WindowEvent::Focused(false)));
+        // shown again: one redraw, then the loop runs as before
+        assert!(gate.on_event(&WindowEvent::Occluded(false)));
+        assert!(
+            !gate.on_event(&WindowEvent::Occluded(false)),
+            "only the first resume asks"
+        );
+        assert!(gate.after_render(false, Some(FrameOutcome::Drawn)));
+    }
+
+    /// The other ways back: focus and resize also resume an occluded window; a timeout or a render error asks
+    /// again on the next frame (not stopped); a paused viewer asks for nothing
+    #[test]
+    fn redraw_gate_resumes_on_focus_or_resize_and_retries_timeouts() {
+        let mut gate = RedrawGate::default();
+        assert!(!gate.after_render(false, Some(FrameOutcome::Occluded)));
+        assert!(gate.on_event(&WindowEvent::Focused(true)));
+        assert!(!gate.after_render(false, Some(FrameOutcome::Occluded)));
+        assert!(
+            gate.on_event(&WindowEvent::Resized(winit::dpi::PhysicalSize::new(
+                640, 480
+            )))
+        );
+        assert!(gate.after_render(false, Some(FrameOutcome::TimedOut)));
+        assert!(gate.after_render(false, None));
+        assert!(!gate.after_render(true, Some(FrameOutcome::Drawn)));
+        // not occluded: a resume event asks for nothing extra
+        assert!(!gate.on_event(&WindowEvent::Focused(true)));
+    }
 
     // ── Camera3D ────────────────────────────────────────────────────
 

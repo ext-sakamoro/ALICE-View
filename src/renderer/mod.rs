@@ -1,8 +1,10 @@
 //! wgpu-based renderer for procedural content
 
 mod infinite_zoom;
+mod offscreen;
 mod pipeline;
 
+pub use offscreen::{render_offscreen, OffscreenFrame};
 pub use pipeline::*;
 // infinite_zoom exports are public API for external consumers.
 #[allow(unused_imports)]
@@ -44,14 +46,32 @@ pub struct Renderer {
     window: Arc<Window>,
 }
 
-/// Acquire the next surface texture: `Ok(None)` when there is nothing to draw this frame (the window is
-/// occluded, or acquiring timed out: skip the frame and try again on the next one); an outdated surface is
-/// reconfigured once and asked again; a lost surface or a validation error is an error.
+/// What [`Renderer::render`] did with one redraw request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameOutcome {
+    /// A frame was drawn and presented.
+    Drawn,
+    /// The window is occluded (hidden, minimised, behind a locked screen): nothing was drawn, and asking again
+    /// at once returns the same answer, so the caller waits for the window to come back before redrawing.
+    Occluded,
+    /// Acquiring the surface texture timed out: nothing was drawn, try again on the next frame.
+    TimedOut,
+}
+
+/// A surface texture to draw into, or why there is none this frame.
+enum Acquired {
+    Texture(wgpu::SurfaceTexture),
+    Occluded,
+    TimedOut,
+}
+
+/// Acquire the next surface texture: an outdated surface is reconfigured once and asked again; an occluded
+/// window or a timeout is reported, not an error; a lost surface or a validation error is an error.
 fn acquire(
     surface: &Surface<'static>,
     device: &Device,
     config: &SurfaceConfiguration,
-) -> Result<Option<wgpu::SurfaceTexture>> {
+) -> Result<Acquired> {
     let first = surface.get_current_texture();
     let got = if matches!(first, CurrentSurfaceTexture::Outdated) {
         surface.configure(device, config);
@@ -60,8 +80,11 @@ fn acquire(
         first
     };
     match got {
-        CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => Ok(Some(t)),
-        CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => Ok(None),
+        CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => {
+            Ok(Acquired::Texture(t))
+        }
+        CurrentSurfaceTexture::Occluded => Ok(Acquired::Occluded),
+        CurrentSurfaceTexture::Timeout => Ok(Acquired::TimedOut),
         other => Err(anyhow::anyhow!(
             "surface texture: {}",
             surface_state(&other)
@@ -257,8 +280,9 @@ impl Renderer {
         });
 
         // Get current surface texture and copy
-        let output = acquire(&self.surface, &self.device, &self.config)?
-            .ok_or_else(|| anyhow::anyhow!("screenshot: the window is not visible"))?;
+        let Acquired::Texture(output) = acquire(&self.surface, &self.device, &self.config)? else {
+            anyhow::bail!("screenshot: the window is not visible");
+        };
         let mut encoder = self
             .device
             .create_command_encoder(&CommandEncoderDescriptor {
@@ -335,21 +359,22 @@ impl Renderer {
         Ok(())
     }
 
-    /// Render a frame.
+    /// Render a frame, or report why none was drawn ([`FrameOutcome`]).
     ///
     /// # Errors
     ///
-    /// Returns an error if the surface texture cannot be acquired or the GPU
-    /// command submission fails.
+    /// Returns an error if the surface is lost or the GPU reports a validation
+    /// error while acquiring the surface texture.
     pub fn render(
         &mut self,
         state: &mut ViewerState,
         decoder: &Decoder,
         ui: &mut Ui,
-    ) -> Result<()> {
-        let Some(output) = acquire(&self.surface, &self.device, &self.config)? else {
-            // occluded or timed out: nothing is drawn this frame
-            return Ok(());
+    ) -> Result<FrameOutcome> {
+        let output = match acquire(&self.surface, &self.device, &self.config)? {
+            Acquired::Texture(t) => t,
+            Acquired::Occluded => return Ok(FrameOutcome::Occluded),
+            Acquired::TimedOut => return Ok(FrameOutcome::TimedOut),
         };
 
         let view = output
@@ -485,7 +510,7 @@ impl Renderer {
         );
         self.queue.present(output);
 
-        Ok(())
+        Ok(FrameOutcome::Drawn)
     }
 }
 
