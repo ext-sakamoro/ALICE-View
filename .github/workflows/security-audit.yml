@@ -191,7 +191,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     name: Coverage (cargo-llvm-cov、informational)
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: the lib tests include the offscreen golden frames, which need Mesa's software Vulkan
+    # (lavapipe crashes on 26.04)
+    runs-on: ubuntu-24.04
     # The coverage figure is informational; a build or test failure is not.
     steps:
       - uses: actions/checkout@v5
@@ -206,6 +208,12 @@ jobs:
         with:
           workspaces: ALICE-View
 
+
+      # the offscreen golden frames draw on a GPU adapter; this runner has none
+      - name: Software Vulkan for the offscreen frames
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10

@@ -41,12 +41,16 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 // Noise Functions
 // ============================================
 
+// The lattice hash is ALICE-SDF's PCG law (`alice_hash3`, prepended to this source from
+// `alice_sdf::modifiers::HASH_NOISE_WGSL`): integer operations on the coordinates' bits, so every GPU and
+// the CPU give the same value. The earlier `fract(sin(dot(p, k)) * 43758.5453)` depended on each GPU's `sin`
+// precision for large arguments, and the noise differed between backends
 fn hash2(p: vec2<f32>) -> f32 {
-    return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453);
+    return alice_hash3(vec3<f32>(p, 0.0), 0u);
 }
 
 fn hash3(p: vec3<f32>) -> f32 {
-    return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453);
+    return alice_hash3(p, 0u);
 }
 
 fn noise2(p: vec2<f32>) -> f32 {

@@ -69,7 +69,7 @@ fn print_usage() {
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --last         Reopen last opened file");
-    eprintln!("  --offscreen <PNG>  Draw one frame of the 3D scene without a window and save it (uses --width / --height)");
+    eprintln!("  --offscreen <PNG>  Draw one frame (3D scene and interface) without a window and save it (uses --width / --height)");
     eprintln!("  --width <N>    Window width (default: 1280)");
     eprintln!("  --height <N>   Window height (default: 720)");
     eprintln!("  --stats        Show performance stats on startup");
@@ -161,10 +161,12 @@ fn main() -> Result<()> {
 
     // --offscreen <png>: draw one frame of the default 3D scene without a window and save it
     if let Some(out) = offscreen {
-        let state = app::ViewerState::new(app::RenderMode::Sdf3D, false);
-        let img = renderer::render_offscreen(&renderer::OffscreenFrame {
+        let mut state = app::ViewerState::new(app::RenderMode::Sdf3D, false);
+        let mut ui = ui::Ui::new();
+        let img = renderer::render_offscreen(renderer::OffscreenFrame {
             mode: app::RenderMode::Sdf3D,
-            state: &state,
+            state: &mut state,
+            ui: Some(&mut ui),
             scene_id: 0,
             width,
             height,

@@ -178,16 +178,7 @@ impl Renderer {
         let viewport_id = egui_ctx.viewport_id();
         let egui_state =
             egui_winit::State::new(egui_ctx.clone(), viewport_id, &window, None, None, None);
-        let egui_renderer = egui_wgpu::Renderer::new(
-            &device,
-            surface_format,
-            egui_wgpu::RendererOptions {
-                msaa_samples: 1,
-                depth_stencil_format: None,
-                dithering: false,
-                ..Default::default()
-            },
-        );
+        let egui_renderer = egui_renderer(&device, surface_format);
 
         Ok(Self {
             surface,
@@ -451,52 +442,20 @@ impl Renderer {
             ..
         } = full_output;
 
-        let clipped_primitives = self.egui_ctx.tessellate(shapes, pixels_per_point);
-
-        for (id, image_deltas) in &textures_delta.set {
-            // in the order egui recorded them for this texture
-            for image_delta in image_deltas {
-                self.egui_renderer
-                    .update_texture(&self.device, &self.queue, *id, image_delta);
-            }
-        }
-
-        let extra_cmds = self.egui_renderer.update_buffers(
+        let extra_cmds = paint_egui(
+            &mut self.egui_renderer,
             &self.device,
             &self.queue,
             &mut encoder,
-            &clipped_primitives,
-            &screen_descriptor,
+            &view,
+            &self.egui_ctx,
+            EguiFrame {
+                textures_delta,
+                shapes,
+                pixels_per_point,
+                screen: &screen_descriptor,
+            },
         );
-
-        {
-            // egui-wgpu 0.31 requires RenderPass<'static>; forget_lifetime() achieves this.
-            let mut render_pass = encoder
-                .begin_render_pass(&RenderPassDescriptor {
-                    label: Some("egui Render Pass"),
-                    color_attachments: &[Some(RenderPassColorAttachment {
-                        view: &view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: Operations {
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                })
-                .forget_lifetime();
-
-            self.egui_renderer
-                .render(&mut render_pass, &clipped_primitives, &screen_descriptor);
-        }
-
-        for id in &textures_delta.free {
-            self.egui_renderer.free_texture(id);
-        }
 
         // Handle cursor changes, clipboard, etc.
         self.egui_state
@@ -512,6 +471,85 @@ impl Renderer {
 
         Ok(FrameOutcome::Drawn)
     }
+}
+
+/// One egui frame's output to draw: the texture changes, the shapes and the screen they are laid out on
+pub(crate) struct EguiFrame<'a> {
+    pub textures_delta: egui::TexturesDelta,
+    pub shapes: Vec<egui::epaint::ClippedShape>,
+    pub pixels_per_point: f32,
+    pub screen: &'a egui_wgpu::ScreenDescriptor,
+}
+
+/// Draw one egui frame over what `view` already holds (load, not clear): apply the texture changes in the
+/// order egui recorded them per texture, upload the buffers, draw, then free the textures egui released.
+/// Shared by the window and the offscreen paths so the offscreen golden covers this code. Returns the command
+/// buffers egui's paint callbacks recorded, which go to the queue before `encoder`
+pub(crate) fn paint_egui(
+    egui_renderer: &mut egui_wgpu::Renderer,
+    device: &Device,
+    queue: &Queue,
+    encoder: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    ctx: &egui::Context,
+    frame: EguiFrame<'_>,
+) -> Vec<wgpu::CommandBuffer> {
+    let EguiFrame {
+        mut textures_delta,
+        shapes,
+        pixels_per_point,
+        screen,
+    } = frame;
+    let clipped_primitives = ctx.tessellate(shapes, pixels_per_point);
+    // drained, not borrowed: egui 0.38 asserts (debug builds) that a TexturesDelta is emptied before it drops
+    for (id, image_deltas) in textures_delta.set.drain() {
+        // in the order egui recorded them for this texture
+        for image_delta in &image_deltas {
+            egui_renderer.update_texture(device, queue, id, image_delta);
+        }
+    }
+    let extra_cmds =
+        egui_renderer.update_buffers(device, queue, encoder, &clipped_primitives, screen);
+    {
+        // egui-wgpu draws into a RenderPass<'static>; forget_lifetime() gives one
+        let mut render_pass = encoder
+            .begin_render_pass(&RenderPassDescriptor {
+                label: Some("egui Render Pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Load,
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        egui_renderer.render(&mut render_pass, &clipped_primitives, screen);
+    }
+    for id in std::mem::take(&mut textures_delta.free) {
+        egui_renderer.free_texture(&id);
+    }
+    extra_cmds
+}
+
+/// The egui renderer the viewer uses, for a target in `format`
+pub(crate) fn egui_renderer(device: &Device, format: wgpu::TextureFormat) -> egui_wgpu::Renderer {
+    egui_wgpu::Renderer::new(
+        device,
+        format,
+        egui_wgpu::RendererOptions {
+            msaa_samples: 1,
+            depth_stencil_format: None,
+            dithering: false,
+            ..Default::default()
+        },
+    )
 }
 
 /// A screenshot time that has no `YYYYMMDD_HHMMSS` name: outside the `Timestamp` range, or a
